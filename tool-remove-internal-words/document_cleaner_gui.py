@@ -48,6 +48,12 @@ try:
 except ImportError:
     HAS_PYPDF2 = False
 
+try:
+    from markitdown import MarkItDown
+    HAS_MARKITDOWN = True
+except ImportError:
+    HAS_MARKITDOWN = False
+
 
 class FileItem:
     """文件项类"""
@@ -142,10 +148,12 @@ class DocumentCleanerApp:
             missing.append("python-docx (Word文档)")
         if not HAS_PYPDF2:
             missing.append("PyPDF2 (PDF文档)")
+        if not HAS_MARKITDOWN:
+            missing.append("markitdown (Office转Markdown)")
         
         if missing:
             self.log(f"⚠️ 缺少依赖库: {', '.join(missing)}", "warning")
-            self.log("💡 运行: pip install Pillow pytesseract python-docx PyPDF2", "info")
+            self.log("💡 运行: pip install Pillow pytesseract python-docx PyPDF2 markitdown", "info")
         else:
             self.log("✅ 所有依赖库已安装", "success")
         
@@ -191,12 +199,17 @@ class DocumentCleanerApp:
         notebook.add(file_tab, text="📁 文件处理")
         self.create_file_tab(file_tab)
         
-        # 标签页2: 设置
+        # 标签页2: 文档转换 (MarkItDown)
+        convert_tab = ttk.Frame(notebook, padding="10")
+        notebook.add(convert_tab, text="📄 文档转换")
+        self.create_convert_tab(convert_tab)
+        
+        # 标签页3: 设置
         settings_tab = ttk.Frame(notebook, padding="10")
         notebook.add(settings_tab, text="⚙️ 设置")
         self.create_settings_tab(settings_tab)
         
-        # 标签页3: 日志
+        # 标签页4: 日志
         log_tab = ttk.Frame(notebook, padding="10")
         notebook.add(log_tab, text="📋 日志")
         self.create_log_tab(log_tab)
@@ -283,6 +296,147 @@ class DocumentCleanerApp:
         ttk.Label(right_frame, text="处理后文本:", style='Header.TLabel').pack(anchor=tk.W)
         self.output_text = scrolledtext.ScrolledText(right_frame, height=10, wrap=tk.WORD)
         self.output_text.pack(fill=tk.BOTH, expand=True, pady=(5, 0))
+        
+    def create_convert_tab(self, parent):
+        """创建文档转换标签页 (MarkItDown)"""
+        # 说明框
+        info_frame = ttk.LabelFrame(parent, text="📄 Office文档转Markdown", padding="10")
+        info_frame.pack(fill=tk.X, pady=(0, 10))
+        
+        info_text = """
+        支持格式: Word(.docx) | Excel(.xlsx) | PowerPoint(.pptx) | PDF | HTML | EPUB | 图片(OCR)
+        
+        工作流程: 选择文档 → 转换为Markdown → 自动填入"文本处理"标签页 → 脱敏处理
+        """
+        ttk.Label(info_frame, text=info_text.strip(), justify=tk.LEFT).pack(anchor=tk.W)
+        
+        # 转换选项
+        option_frame = ttk.Frame(parent)
+        option_frame.pack(fill=tk.X, pady=(0, 10))
+        
+        ttk.Button(option_frame, text="📂 选择单个文件", command=self.convert_single_file).pack(side=tk.LEFT, padx=5)
+        ttk.Button(option_frame, text="📁 选择文件夹", command=self.convert_folder).pack(side=tk.LEFT, padx=5)
+        ttk.Button(option_frame, text='📋 填入"文本处理"', command=self.fill_converted_to_process).pack(side=tk.LEFT, padx=5)
+        
+        # 转换结果列表
+        list_frame = ttk.LabelFrame(parent, text="转换历史", padding="10")
+        list_frame.pack(fill=tk.BOTH, expand=True)
+        
+        # 创建列表
+        columns = ('name', 'status', 'size')
+        self.convert_tree = ttk.Treeview(list_frame, columns=columns, show='headings', height=15)
+        
+        self.convert_tree.heading('name', text='文件名')
+        self.convert_tree.heading('status', text='状态')
+        self.convert_tree.heading('size', text='大小')
+        
+        self.convert_tree.column('name', width=400)
+        self.convert_tree.column('status', width=100, anchor='center')
+        self.convert_tree.column('size', width=100, anchor='e')
+        
+        scrollbar = ttk.Scrollbar(list_frame, orient=tk.VERTICAL, command=self.convert_tree.yview)
+        self.convert_tree.configure(yscrollcommand=scrollbar.set)
+        
+        self.convert_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        
+        # 转换后的Markdown内容
+        self.convert_content = ""
+        
+    def convert_single_file(self):
+        """转换单个文件"""
+        if not HAS_MARKITDOWN:
+            messagebox.showerror("缺少依赖", "请安装 markitdown: pip install markitdown")
+            return
+            
+        filepath = filedialog.askopenfilename(
+            title="选择要转换的文档",
+            filetypes=[
+                ("Office文档", "*.docx *.doc *.xlsx *.xls *.pptx *.ppt"),
+                ("PDF文件", "*.pdf"),
+                ("HTML文件", "*.html *.htm"),
+                ("所有支持", "*.docx *.doc *.xlsx *.xls *.pptx *.ppt *.pdf *.html *.htm *.epub *.png *.jpg *.jpeg"),
+            ]
+        )
+        
+        if not filepath:
+            return
+            
+        self.log(f"开始转换: {os.path.basename(filepath)}", "info")
+        
+        try:
+            from markitdown import MarkItDown
+            converter = MarkItDown()
+            result = converter.convert(filepath)
+            self.convert_content = result.text_content
+            
+            # 添加到列表
+            filename = os.path.basename(filepath)
+            size = os.path.getsize(filepath)
+            size_str = f"{size/1024:.1f} KB" if size < 1024*1024 else f"{size/1024/1024:.1f} MB"
+            
+            self.convert_tree.insert('', 0, values=(filename, "✅ 成功", size_str))
+            self.log(f"转换成功: {filename}", "success")
+            
+            messagebox.showinfo("转换成功", f"文档已转换为Markdown\n共 {len(self.convert_content)} 个字符\n\n点击\"填入文本处理\"继续")
+            
+        except Exception as e:
+            self.log(f"转换失败: {str(e)}", "error")
+            messagebox.showerror("转换失败", str(e))
+            
+    def convert_folder(self):
+        """批量转换文件夹"""
+        if not HAS_MARKITDOWN:
+            messagebox.showerror("缺少依赖", "请安装 markitdown: pip install markitdown")
+            return
+            
+        folder = filedialog.askdirectory(title="选择包含文档的文件夹")
+        
+        if not folder:
+            return
+            
+        from markitdown import MarkItDown
+        converter = MarkItDown()
+        
+        extensions = {'.docx', '.doc', '.xlsx', '.xls', '.pptx', '.ppt', '.pdf', '.html', '.htm', '.epub'}
+        files = []
+        
+        for root, dirs, filenames in os.walk(folder):
+            for filename in filenames:
+                if Path(filename).suffix.lower() in extensions:
+                    files.append(os.path.join(root, filename))
+        
+        if not files:
+            messagebox.showinfo("未找到文件", "文件夹中没有支持的文档格式")
+            return
+            
+        self.log(f"开始批量转换 {len(files)} 个文件...", "info")
+        
+        success = 0
+        for filepath in files:
+            try:
+                result = converter.convert(filepath)
+                filename = os.path.basename(filepath)
+                size = os.path.getsize(filepath)
+                size_str = f"{size/1024:.1f} KB" if size < 1024*1024 else f"{size/1024/1024:.1f} MB"
+                self.convert_tree.insert('', 0, values=(filename, "✅ 成功", size_str))
+                success += 1
+            except Exception as e:
+                self.log(f"转换失败 {os.path.basename(filepath)}: {str(e)}", "error")
+                
+        self.log(f"批量转换完成: {success}/{len(files)} 成功", "success")
+        messagebox.showinfo("批量转换完成", f"成功: {success}/{len(files)}")
+        
+    def fill_converted_to_process(self):
+        """将转换内容填入文本处理框"""
+        if not self.convert_content:
+            messagebox.showwarning("无内容", "请先转换文档")
+            return
+            
+        self.input_text.delete('1.0', tk.END)
+        self.input_text.insert('1.0', self.convert_content)
+        self.log("已填入转换内容到文本处理框", "success")
+        messagebox.showinfo("已填入", "转换内容已填入\"文本处理\"标签页\n请切换到该标签页继续处理")
         
     def create_settings_tab(self, parent):
         """创建设置标签页"""

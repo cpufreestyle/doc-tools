@@ -8,5 +8,8 @@ PyPDF2>=3.0.0
 # OCR 识别（可选，需要安装 Tesseract）
 pytesseract>=0.3.10
 
+# MarkItDown - Office文档转Markdown (Microsoft)
+markitdown>=0.1.0
+
 # 打包工具
 pyinstaller>=5.0
